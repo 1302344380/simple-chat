@@ -423,17 +423,25 @@ async function handleFileRequest(data) {
 
         await new Promise((resolve) => {
             reader.onload = (e) => {
+                // Convert ArrayBuffer to Base64
+                const bytes = new Uint8Array(e.target.result);
+                let binary = '';
+                for (let j = 0; j < bytes.length; j++) {
+                    binary += String.fromCharCode(bytes[j]);
+                }
+                const base64 = btoa(binary);
+
                 ws.send(JSON.stringify({
                     type: 'file_chunk',
                     fileId: data.fileId,
                     requesterId: data.requesterId,
-                    chunk: e.target.result.split(',')[1], // Remove data URL prefix
+                    chunk: base64,
                     chunkIndex: i,
                     totalChunks: totalChunks
                 }));
                 resolve();
             };
-            reader.readAsDataURL(chunk);
+            reader.readAsArrayBuffer(chunk);
         });
     }
 
