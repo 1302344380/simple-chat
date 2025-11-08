@@ -8,6 +8,8 @@ const messageInput = document.getElementById('messageInput');
 const sendBtn = document.getElementById('sendBtn');
 const imageBtn = document.getElementById('imageBtn');
 const imageInput = document.getElementById('imageInput');
+const fileBtn = document.getElementById('fileBtn');
+const fileInput = document.getElementById('fileInput');
 const imagePreview = document.getElementById('imagePreview');
 const previewImg = document.getElementById('previewImg');
 const removeImageBtn = document.getElementById('removeImageBtn');
@@ -20,6 +22,12 @@ const modalClose = document.getElementById('modalClose');
 let ws = null;
 let selectedImage = null;
 let isAuthorized = false;
+let clientId = null;
+
+// File sharing state
+const offeredFiles = new Map(); // Files offered by this client
+const availableFiles = new Map(); // Files offered by others
+const CHUNK_SIZE = 64 * 1024; // 64KB chunks
 
 // Initialize WebSocket connection
 function connect() {
@@ -46,6 +54,7 @@ function connect() {
             if (data.type === 'joined') {
                 roomName.textContent = `Room: ${data.room}`;
                 isAuthorized = data.authorized;
+                clientId = data.clientId;
 
                 if (!isAuthorized) {
                     addSystemMessage('Connected to room, but not authorized to receive messages');
@@ -58,6 +67,16 @@ function connect() {
                 addImageMessage(data.content, 'other', data.timestamp);
             } else if (data.type === 'system') {
                 addSystemMessage(data.message);
+            } else if (data.type === 'file_offer') {
+                handleFileOffer(data);
+            } else if (data.type === 'file_request') {
+                handleFileRequest(data);
+            } else if (data.type === 'file_chunk') {
+                handleFileChunk(data);
+            } else if (data.type === 'file_complete') {
+                handleFileComplete(data);
+            } else if (data.type === 'file_error') {
+                handleFileError(data);
             }
         } catch (error) {
             console.error('Error parsing message:', error);
@@ -238,6 +257,277 @@ imageModal.addEventListener('click', (e) => {
         imageModal.style.display = 'none';
     }
 });
+
+// ===== File Sharing Functions =====
+
+// Handle file selection
+fileBtn.addEventListener('click', () => {
+    fileInput.click();
+});
+
+fileInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (file) {
+        sendFileOffer(file);
+        fileInput.value = '';
+    }
+});
+
+// Send file offer (metadata only)
+function sendFileOffer(file) {
+    const fileId = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+
+    // Store file reference
+    offeredFiles.set(fileId, file);
+
+    // Send metadata to others
+    ws.send(JSON.stringify({
+        type: 'file_offer',
+        fileId: fileId,
+        fileName: file.name,
+        fileSize: file.size,
+        fileType: file.type,
+        timestamp: Date.now()
+    }));
+
+    // Display in own chat
+    addFileMessage({
+        fileId: fileId,
+        fileName: file.name,
+        fileSize: file.size,
+        fileType: file.type,
+        timestamp: Date.now()
+    }, 'own');
+}
+
+// Handle incoming file offer
+function handleFileOffer(data) {
+    availableFiles.set(data.fileId, {
+        fileName: data.fileName,
+        fileSize: data.fileSize,
+        fileType: data.fileType,
+        senderId: data.senderId
+    });
+
+    addFileMessage(data, 'other');
+}
+
+// Add file message card to chat
+function addFileMessage(fileData, sender) {
+    const messageDiv = document.createElement('div');
+    messageDiv.className = `message ${sender}`;
+    messageDiv.dataset.fileId = fileData.fileId;
+
+    const bubbleDiv = document.createElement('div');
+    bubbleDiv.className = 'message-bubble';
+
+    const fileCard = document.createElement('div');
+    fileCard.className = 'file-card';
+
+    // File icon
+    const fileIcon = document.createElement('div');
+    fileIcon.className = 'file-icon';
+    fileIcon.innerHTML = `
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path>
+            <polyline points="13 2 13 9 20 9"></polyline>
+        </svg>
+    `;
+
+    // File info
+    const fileInfo = document.createElement('div');
+    fileInfo.className = 'file-info';
+
+    const fileName = document.createElement('div');
+    fileName.className = 'file-name';
+    fileName.textContent = fileData.fileName;
+    fileName.title = fileData.fileName;
+
+    const fileSize = document.createElement('div');
+    fileSize.className = 'file-size';
+    fileSize.textContent = formatFileSize(fileData.fileSize);
+
+    const fileStatus = document.createElement('div');
+    fileStatus.className = 'file-status';
+    fileStatus.textContent = sender === 'own' ? 'Ready to share' : 'Click to download';
+
+    fileInfo.appendChild(fileName);
+    fileInfo.appendChild(fileSize);
+    fileInfo.appendChild(fileStatus);
+
+    fileCard.appendChild(fileIcon);
+    fileCard.appendChild(fileInfo);
+
+    // Add download button for received files
+    if (sender === 'other') {
+        const downloadBtn = document.createElement('button');
+        downloadBtn.className = 'file-download-btn';
+        downloadBtn.textContent = 'Download';
+        downloadBtn.onclick = () => requestFileDownload(fileData.fileId, downloadBtn, fileStatus);
+        fileCard.appendChild(downloadBtn);
+    }
+
+    bubbleDiv.appendChild(fileCard);
+
+    const timeDiv = document.createElement('div');
+    timeDiv.className = 'message-time';
+    timeDiv.textContent = formatTime(fileData.timestamp);
+
+    messageDiv.appendChild(bubbleDiv);
+    messageDiv.appendChild(timeDiv);
+    chatMessages.appendChild(messageDiv);
+
+    scrollToBottom();
+}
+
+// Request file download
+function requestFileDownload(fileId, button, statusDiv) {
+    button.disabled = true;
+    button.textContent = 'Requesting...';
+    statusDiv.textContent = 'Requesting file...';
+
+    // Initialize download state
+    availableFiles.get(fileId).chunks = [];
+    availableFiles.get(fileId).receivedChunks = 0;
+
+    ws.send(JSON.stringify({
+        type: 'file_request',
+        fileId: fileId,
+        requesterId: clientId
+    }));
+}
+
+// Handle file request (sender uploads file)
+async function handleFileRequest(data) {
+    const file = offeredFiles.get(data.fileId);
+
+    if (!file) {
+        ws.send(JSON.stringify({
+            type: 'file_error',
+            fileId: data.fileId,
+            requesterId: data.requesterId,
+            error: 'File no longer available'
+        }));
+        return;
+    }
+
+    // Read and send file in chunks
+    const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+
+    for (let i = 0; i < totalChunks; i++) {
+        const start = i * CHUNK_SIZE;
+        const end = Math.min(start + CHUNK_SIZE, file.size);
+        const chunk = file.slice(start, end);
+
+        const reader = new FileReader();
+
+        await new Promise((resolve) => {
+            reader.onload = (e) => {
+                ws.send(JSON.stringify({
+                    type: 'file_chunk',
+                    fileId: data.fileId,
+                    requesterId: data.requesterId,
+                    chunk: e.target.result.split(',')[1], // Remove data URL prefix
+                    chunkIndex: i,
+                    totalChunks: totalChunks
+                }));
+                resolve();
+            };
+            reader.readAsDataURL(chunk);
+        });
+    }
+
+    ws.send(JSON.stringify({
+        type: 'file_complete',
+        fileId: data.fileId,
+        requesterId: data.requesterId
+    }));
+}
+
+// Handle incoming file chunk
+function handleFileChunk(data) {
+    const fileInfo = availableFiles.get(data.fileId);
+    if (!fileInfo) return;
+
+    fileInfo.chunks[data.chunkIndex] = data.chunk;
+    fileInfo.receivedChunks = (fileInfo.receivedChunks || 0) + 1;
+
+    // Update progress
+    const progress = Math.round((fileInfo.receivedChunks / data.totalChunks) * 100);
+    const messageDiv = document.querySelector(`[data-file-id="${data.fileId}"]`);
+    if (messageDiv) {
+        const statusDiv = messageDiv.querySelector('.file-status');
+        const button = messageDiv.querySelector('.file-download-btn');
+        if (statusDiv) statusDiv.textContent = `Downloading... ${progress}%`;
+        if (button) button.textContent = `${progress}%`;
+    }
+}
+
+// Handle file transfer complete
+function handleFileComplete(data) {
+    const fileInfo = availableFiles.get(data.fileId);
+    if (!fileInfo) return;
+
+    // Combine chunks and trigger download
+    const base64Data = fileInfo.chunks.join('');
+    const byteCharacters = atob(base64Data);
+    const byteNumbers = new Array(byteCharacters.length);
+
+    for (let i = 0; i < byteCharacters.length; i++) {
+        byteNumbers[i] = byteCharacters.charCodeAt(i);
+    }
+
+    const byteArray = new Uint8Array(byteNumbers);
+    const blob = new Blob([byteArray], { type: fileInfo.fileType || 'application/octet-stream' });
+
+    // Trigger download
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileInfo.fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    // Update UI
+    const messageDiv = document.querySelector(`[data-file-id="${data.fileId}"]`);
+    if (messageDiv) {
+        const statusDiv = messageDiv.querySelector('.file-status');
+        const button = messageDiv.querySelector('.file-download-btn');
+        if (statusDiv) statusDiv.textContent = 'Download complete';
+        if (button) {
+            button.textContent = 'Downloaded';
+            button.disabled = true;
+        }
+    }
+
+    // Clean up
+    delete fileInfo.chunks;
+}
+
+// Handle file error
+function handleFileError(data) {
+    const messageDiv = document.querySelector(`[data-file-id="${data.fileId}"]`);
+    if (messageDiv) {
+        const statusDiv = messageDiv.querySelector('.file-status');
+        const button = messageDiv.querySelector('.file-download-btn');
+        if (statusDiv) statusDiv.textContent = data.error || 'Download failed';
+        if (button) {
+            button.textContent = 'Failed';
+            button.disabled = true;
+        }
+    }
+}
+
+// Format file size
+function formatFileSize(bytes) {
+    if (bytes === 0) return '0 Bytes';
+    const k = 1024;
+    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
+}
 
 // Initialize connection
 connect();

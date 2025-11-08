@@ -54,6 +54,8 @@ const wss = new WebSocketServer({ server });
 wss.on('connection', (ws, req) => {
   let currentRoom = null;
   let isAuthenticated = false;
+  const clientId = generateClientId();
+  ws.clientId = clientId;
 
   ws.on('message', (message) => {
     try {
@@ -69,7 +71,7 @@ wss.on('connection', (ws, req) => {
           console.log(`Client attempted to join unauthorized room: ${roomId}`);
           currentRoom = roomId;
           isAuthenticated = false;
-          ws.send(JSON.stringify({ type: 'joined', room: roomId, authorized: false }));
+          ws.send(JSON.stringify({ type: 'joined', room: roomId, authorized: false, clientId: clientId }));
           return;
         }
 
@@ -82,8 +84,8 @@ wss.on('connection', (ws, req) => {
         }
         rooms.get(roomId).add(ws);
 
-        console.log(`Client joined room: ${roomId}`);
-        ws.send(JSON.stringify({ type: 'joined', room: roomId, authorized: true }));
+        console.log(`Client ${clientId} joined room: ${roomId}`);
+        ws.send(JSON.stringify({ type: 'joined', room: roomId, authorized: true, clientId: clientId }));
 
         // Notify others in the room
         broadcast(roomId, {
@@ -102,6 +104,72 @@ wss.on('connection', (ws, req) => {
 
         // Broadcast to all clients in the same room (excluding sender)
         broadcast(currentRoom, messageData, ws);
+      }
+      // Handle file offer
+      else if (data.type === 'file_offer' && currentRoom && isAuthenticated) {
+        const fileOfferData = {
+          type: 'file_offer',
+          fileId: data.fileId,
+          fileName: data.fileName,
+          fileSize: data.fileSize,
+          fileType: data.fileType,
+          senderId: clientId,
+          timestamp: data.timestamp
+        };
+
+        // Broadcast file offer to all clients in the room (excluding sender)
+        broadcast(currentRoom, fileOfferData, ws);
+        console.log(`File offer: ${data.fileName} (${data.fileSize} bytes) from client ${clientId}`);
+      }
+      // Handle file request
+      else if (data.type === 'file_request' && currentRoom && isAuthenticated) {
+        // Forward request to the specific sender
+        const requestData = {
+          type: 'file_request',
+          fileId: data.fileId,
+          requesterId: data.requesterId
+        };
+
+        // Find the sender and forward the request
+        forwardToClient(currentRoom, requestData, data.requesterId);
+        console.log(`File request: ${data.fileId} from client ${clientId}`);
+      }
+      // Handle file chunk
+      else if (data.type === 'file_chunk' && currentRoom && isAuthenticated) {
+        // Forward chunk to the requester only
+        const chunkData = {
+          type: 'file_chunk',
+          fileId: data.fileId,
+          chunk: data.chunk,
+          chunkIndex: data.chunkIndex,
+          totalChunks: data.totalChunks
+        };
+
+        // Forward to specific requester
+        sendToClient(currentRoom, data.requesterId, chunkData);
+      }
+      // Handle file complete
+      else if (data.type === 'file_complete' && currentRoom && isAuthenticated) {
+        const completeData = {
+          type: 'file_complete',
+          fileId: data.fileId
+        };
+
+        // Forward to specific requester
+        sendToClient(currentRoom, data.requesterId, completeData);
+        console.log(`File transfer complete: ${data.fileId}`);
+      }
+      // Handle file error
+      else if (data.type === 'file_error' && currentRoom && isAuthenticated) {
+        const errorData = {
+          type: 'file_error',
+          fileId: data.fileId,
+          error: data.error
+        };
+
+        // Forward to specific requester
+        sendToClient(currentRoom, data.requesterId, errorData);
+        console.log(`File transfer error: ${data.fileId} - ${data.error}`);
       }
     } catch (error) {
       console.error('Error processing message:', error);
@@ -133,6 +201,11 @@ wss.on('connection', (ws, req) => {
   });
 });
 
+// Generate unique client ID
+function generateClientId() {
+  return `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+}
+
 // Broadcast message to all clients in a room
 function broadcast(roomId, data, excludeWs = null) {
   if (!rooms.has(roomId)) return;
@@ -140,6 +213,30 @@ function broadcast(roomId, data, excludeWs = null) {
   const message = JSON.stringify(data);
   rooms.get(roomId).forEach((client) => {
     if (client !== excludeWs && client.readyState === 1) { // 1 = OPEN
+      client.send(message);
+    }
+  });
+}
+
+// Send message to a specific client by ID
+function sendToClient(roomId, clientId, data) {
+  if (!rooms.has(roomId)) return;
+
+  const message = JSON.stringify(data);
+  rooms.get(roomId).forEach((client) => {
+    if (client.clientId === clientId && client.readyState === 1) {
+      client.send(message);
+    }
+  });
+}
+
+// Forward message to all clients except the requester
+function forwardToClient(roomId, data, excludeClientId) {
+  if (!rooms.has(roomId)) return;
+
+  const message = JSON.stringify(data);
+  rooms.get(roomId).forEach((client) => {
+    if (client.clientId !== excludeClientId && client.readyState === 1) {
       client.send(message);
     }
   });
