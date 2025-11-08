@@ -1,5 +1,7 @@
 # Simple Chat Room
 
+[English](README.md) | [中文](README.zh-CN.md)
+
 A real-time online chat room built with WebSocket, supporting text messages, images, and file sharing with room isolation.
 
 ## Features
