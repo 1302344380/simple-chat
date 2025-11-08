@@ -386,10 +386,6 @@ function requestFileDownload(fileId, button, statusDiv) {
     button.textContent = 'Requesting...';
     statusDiv.textContent = 'Requesting file...';
 
-    // Initialize download state
-    availableFiles.get(fileId).chunks = [];
-    availableFiles.get(fileId).receivedChunks = 0;
-
     ws.send(JSON.stringify({
         type: 'file_request',
         fileId: fileId,
@@ -423,19 +419,23 @@ async function handleFileRequest(data) {
 
         await new Promise((resolve) => {
             reader.onload = (e) => {
-                // Convert ArrayBuffer to Base64
+                // Convert ArrayBuffer to Base64 using a more reliable method
                 const bytes = new Uint8Array(e.target.result);
-                let binary = '';
-                for (let j = 0; j < bytes.length; j++) {
-                    binary += String.fromCharCode(bytes[j]);
+                const chunkSize = 0x8000; // Process in 32KB sub-chunks to avoid call stack issues
+                let base64 = '';
+
+                for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+                    const subChunk = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
+                    base64 += String.fromCharCode.apply(null, subChunk);
                 }
-                const base64 = btoa(binary);
+
+                const encodedChunk = btoa(base64);
 
                 ws.send(JSON.stringify({
                     type: 'file_chunk',
                     fileId: data.fileId,
                     requesterId: data.requesterId,
-                    chunk: base64,
+                    chunk: encodedChunk,
                     chunkIndex: i,
                     totalChunks: totalChunks
                 }));
@@ -457,8 +457,27 @@ function handleFileChunk(data) {
     const fileInfo = availableFiles.get(data.fileId);
     if (!fileInfo) return;
 
-    fileInfo.chunks[data.chunkIndex] = data.chunk;
-    fileInfo.receivedChunks = (fileInfo.receivedChunks || 0) + 1;
+    // Initialize binary chunks array if needed
+    if (!fileInfo.binaryChunks) {
+        fileInfo.binaryChunks = new Array(data.totalChunks);
+        fileInfo.receivedChunks = 0;
+    }
+
+    // Decode chunk immediately and store as binary
+    if (!fileInfo.binaryChunks[data.chunkIndex]) {
+        try {
+            // Decode base64 to binary
+            const binaryString = atob(data.chunk);
+            const bytes = new Uint8Array(binaryString.length);
+            for (let i = 0; i < binaryString.length; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+            }
+            fileInfo.binaryChunks[data.chunkIndex] = bytes;
+            fileInfo.receivedChunks++;
+        } catch (error) {
+            console.error(`Error decoding chunk ${data.chunkIndex}:`, error);
+        }
+    }
 
     // Update progress
     const progress = Math.round((fileInfo.receivedChunks / data.totalChunks) * 100);
@@ -476,42 +495,73 @@ function handleFileComplete(data) {
     const fileInfo = availableFiles.get(data.fileId);
     if (!fileInfo) return;
 
-    // Combine chunks and trigger download
-    const base64Data = fileInfo.chunks.join('');
-    const byteCharacters = atob(base64Data);
-    const byteNumbers = new Array(byteCharacters.length);
+    try {
+        // Check if all binary chunks are received
+        if (!fileInfo.binaryChunks) {
+            throw new Error('No chunks received');
+        }
 
-    for (let i = 0; i < byteCharacters.length; i++) {
-        byteNumbers[i] = byteCharacters.charCodeAt(i);
-    }
+        // Check for missing chunks
+        const missingChunks = [];
+        for (let i = 0; i < fileInfo.binaryChunks.length; i++) {
+            if (!fileInfo.binaryChunks[i]) {
+                missingChunks.push(i);
+            }
+        }
 
-    const byteArray = new Uint8Array(byteNumbers);
-    const blob = new Blob([byteArray], { type: fileInfo.fileType || 'application/octet-stream' });
+        if (missingChunks.length > 0) {
+            throw new Error(`Missing ${missingChunks.length} chunks`);
+        }
 
-    // Trigger download
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileInfo.fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+        // Combine all binary chunks into a single blob
+        const blob = new Blob(fileInfo.binaryChunks, { type: fileInfo.fileType || 'application/octet-stream' });
 
-    // Update UI
-    const messageDiv = document.querySelector(`[data-file-id="${data.fileId}"]`);
-    if (messageDiv) {
-        const statusDiv = messageDiv.querySelector('.file-status');
-        const button = messageDiv.querySelector('.file-download-btn');
-        if (statusDiv) statusDiv.textContent = 'Download complete';
-        if (button) {
-            button.textContent = 'Downloaded';
-            button.disabled = true;
+        // Trigger download
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileInfo.fileName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+
+        console.log(`File download complete: ${fileInfo.fileName} (${blob.size} bytes)`);
+
+        // Update UI
+        const messageDiv = document.querySelector(`[data-file-id="${data.fileId}"]`);
+        if (messageDiv) {
+            const statusDiv = messageDiv.querySelector('.file-status');
+            const button = messageDiv.querySelector('.file-download-btn');
+            if (statusDiv) statusDiv.textContent = 'Download complete';
+            if (button) {
+                button.textContent = 'Downloaded';
+                button.disabled = true;
+            }
+        }
+
+        // Clean up
+        delete fileInfo.binaryChunks;
+    } catch (error) {
+        console.error('Error completing file download:', error);
+        console.error('File info:', {
+            fileName: fileInfo.fileName,
+            chunksReceived: fileInfo.receivedChunks,
+            totalChunks: fileInfo.binaryChunks ? fileInfo.binaryChunks.length : 0
+        });
+
+        // Show error in UI
+        const messageDiv = document.querySelector(`[data-file-id="${data.fileId}"]`);
+        if (messageDiv) {
+            const statusDiv = messageDiv.querySelector('.file-status');
+            const button = messageDiv.querySelector('.file-download-btn');
+            if (statusDiv) statusDiv.textContent = `Download failed: ${error.message}`;
+            if (button) {
+                button.textContent = 'Failed';
+                button.disabled = true;
+            }
         }
     }
-
-    // Clean up
-    delete fileInfo.chunks;
 }
 
 // Handle file error
