@@ -1,100 +1,157 @@
 # Simple Chat Room
 
-一个基于 WebSocket 的实时在线聊天室，支持文本和图片消息，具有房间隔离功能。
+A real-time online chat room built with WebSocket, supporting text messages, images, and file sharing with room isolation.
 
-## 功能特性
+## Features
 
-- ✅ 实时消息传输（WebSocket）
-- ✅ 支持文本和图片消息
-- ✅ 房间隔离（通过 URL 参数 `c` 指定房间）
-- ✅ 可配置允许的房间列表
-- ✅ 简洁美观的现代化界面
-- ✅ 响应式设计，支持移动端
-- ✅ 自动重连机制
-- ✅ 图片预览和全屏查看
+- Real-time messaging via WebSocket
+- Text and image messages
+- Peer-to-peer file sharing (files transferred directly between clients)
+- Room isolation (specify room via URL parameter `c`)
+- Configurable allowed room list
+- Modern and clean UI design
+- Responsive design for mobile devices
+- Automatic reconnection mechanism
+- Image preview and full-screen viewing
+- Chunked file transfer with progress tracking
 
-## 安装
+## Installation
 
-1. 克隆或下载项目
+1. Clone or download the project
 
-2. 安装依赖：
+2. Install dependencies:
 ```bash
 npm install
 ```
 
-3. 配置环境变量（可选）：
+3. Configure environment variables (optional):
 ```bash
 cp .env.example .env
 ```
 
-编辑 `.env` 文件：
+Edit the `.env` file:
 ```env
 PORT=3000
 ALLOWED_ROOMS=room1,room2,room3
 ```
 
-- `PORT`: 服务器端口（默认 3000）
-- `ALLOWED_ROOMS`: 允许的房间列表，用逗号分隔。留空则允许所有房间
+- `PORT`: Server port (default: 3000)
+- `ALLOWED_ROOMS`: Comma-separated list of allowed rooms. Leave empty to allow all rooms
 
-## 运行
+## Usage
 
+Start the server:
 ```bash
 npm start
 ```
 
-服务器将在 `http://localhost:3000` 启动
+The server will start at `http://localhost:3000`
 
-## 使用方法
+### Accessing Chat Rooms
 
-### 访问聊天室
-
-在浏览器中访问：
+Open in your browser:
 ```
-http://localhost:3000/?c=房间号
+http://localhost:3000/?c=room_name
 ```
 
-例如：
-- `http://localhost:3000/?c=room1` - 进入 room1 聊天室
-- `http://localhost:3000/?c=room2` - 进入 room2 聊天室
+Examples:
+- `http://localhost:3000/?c=room1` - Join room1
+- `http://localhost:3000/?c=room2` - Join room2
 
-### 房间隔离规则
+### Room Isolation Rules
 
-1. **不同房间的消息完全隔离**：room1 的用户看不到 room2 的消息
-2. **未授权房间**：如果配置了 `ALLOWED_ROOMS`，访问未授权的房间不会报错，但无法接收任何消息
-3. **无限制模式**：如果 `ALLOWED_ROOMS` 为空，则允许访问任何房间
+1. **Complete message isolation**: Users in room1 cannot see messages from room2
+2. **Unauthorized rooms**: If `ALLOWED_ROOMS` is configured, accessing unauthorized rooms won't show errors but users won't receive any messages
+3. **Unrestricted mode**: If `ALLOWED_ROOMS` is empty, all rooms are accessible
 
-### 发送消息
+### Sending Messages
 
-- **文本消息**：在输入框输入文字，按 Enter 或点击发送按钮
-- **图片消息**：点击图片图标选择图片，预览后点击发送按钮
-- **查看大图**：点击聊天中的图片可全屏查看
+- **Text messages**: Type in the input box and press Enter or click the send button
+- **Image messages**: Click the image icon to select an image, preview it, then click send
+- **File sharing**: Click the file icon to select any file, which will be offered to other users in the room
+- **View full-size images**: Click on any image in the chat to view it full-screen
 
-## 技术栈
+### File Sharing
 
-- **后端**：Node.js + WebSocket (ws)
-- **前端**：原生 HTML/CSS/JavaScript
-- **通信协议**：WebSocket
+The file sharing feature uses a peer-to-peer approach:
 
-## 项目结构
+1. **Sender**: Select a file using the file button - only metadata is sent to the server
+2. **Receiver**: See the file offer and click "Download" to request the file
+3. **Transfer**: The file is sent in 64KB chunks directly from sender to receiver through the WebSocket server
+4. **Progress**: Real-time progress tracking during download
+5. **Completion**: File automatically downloads to your device when complete
+
+**Note**: Files are not stored on the server - they are transferred directly between clients. The sender must remain online for others to download the file.
+
+## Technical Stack
+
+- **Backend**: Node.js + WebSocket (ws library)
+- **Frontend**: Vanilla HTML/CSS/JavaScript
+- **Communication**: WebSocket protocol
+- **File Transfer**: Chunked binary transfer with Base64 encoding
+
+## Project Structure
 
 ```
 simple-chat/
-├── server.js           # WebSocket 服务器
-├── package.json        # 项目配置
-├── .env.example        # 环境变量示例
-├── README.md           # 项目文档
+├── server.js           # WebSocket server with room management
+├── package.json        # Project configuration
+├── .env.example        # Environment variables template
+├── README.md           # Project documentation
 └── public/
-    ├── index.html      # 前端页面
-    ├── style.css       # 样式文件
-    └── app.js          # 客户端逻辑
+    ├── index.html      # Frontend HTML
+    ├── style.css       # Styles (not included in repo)
+    └── app.js          # Client-side logic and WebSocket handling
 ```
 
-## 注意事项
+## Architecture
 
-1. 服务器不保存任何消息，所有消息仅实时转发
-2. 图片以 Base64 格式传输，建议不要发送过大的图片
-3. 断线后会自动尝试重连
-4. 支持多个用户同时在线聊天
+### Server (server.js)
+
+- HTTP server for serving static files
+- WebSocket server for real-time communication
+- Room-based client management
+- Message broadcasting within rooms
+- File transfer coordination (metadata and chunks)
+
+### Client (public/app.js)
+
+- WebSocket connection with auto-reconnect
+- Message sending and receiving
+- Image upload and preview
+- File chunking and transfer logic
+- Progress tracking for file downloads
+- Binary data handling with Base64 encoding
+
+## Message Protocol
+
+The application uses JSON messages over WebSocket:
+
+- `join`: Join a chat room
+- `message`: Text message
+- `image`: Image message (Base64)
+- `file_offer`: Offer a file to the room (metadata only)
+- `file_request`: Request to download a file
+- `file_chunk`: File data chunk during transfer
+- `file_complete`: File transfer completion signal
+- `file_error`: File transfer error notification
+- `system`: System notifications
+
+## Important Notes
+
+1. The server does not store any messages - all messages are forwarded in real-time only
+2. Images are transmitted as Base64 - avoid sending very large images
+3. Files are transferred peer-to-peer through the server - sender must stay online
+4. Automatic reconnection on disconnect
+5. Supports multiple concurrent users in each room
+6. File chunks are 64KB each to optimize transfer speed and memory usage
+
+## Security Considerations
+
+- Room access can be restricted via `ALLOWED_ROOMS` configuration
+- No authentication system - suitable for private/internal use
+- All data transmitted over WebSocket (use WSS for production)
+- No message persistence or logging
 
 ## License
 
