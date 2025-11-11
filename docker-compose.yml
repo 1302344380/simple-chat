@@ -1,0 +1,15 @@
+version: '3.8'
+
+services:
+  simple-chat:
+    build: .
+    container_name: simple-chat
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - ALLOWED_ROOMS=room1,room2,room3
+    restart: unless-stopped
+    # 如果需要持久化日志，可以挂载卷
+    # volumes:
+    #   - ./logs:/app/logs

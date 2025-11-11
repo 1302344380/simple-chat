@@ -1,0 +1,31 @@
+# 依赖目录
+node_modules
+npm-debug.log
+pnpm-debug.log*
+
+# Git 相关
+.git
+.gitignore
+
+# IDE 配置
+.idea
+.vscode
+*.swp
+*.swo
+
+# 环境变量文件
+.env
+.env.local
+.env.*.local
+
+# 文档
+README.md
+README.zh-CN.md
+.env.example
+
+# Claude 配置
+.claude
+
+# 其他
+*.log
+.DS_Store
