@@ -11,7 +11,8 @@ env:
   GHCR_REGISTRY: ghcr.io
   DOCKERHUB_REGISTRY: docker.io
   IMAGE_NAME: ${{ github.repository }}
-  DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}  # 替换为你的Docker Hub用户名
+  DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}  # Docker Hub用户名
+  DOCKERHUB_IMAGE_NAME: ${{ github.event.repository.name }}  # 自动获取项目名称
 
 jobs:
   build:
@@ -52,7 +53,7 @@ jobs:
       id: meta-dockerhub
       uses: docker/metadata-action@v5
       with:
-        images: ${{ env.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}
+        images: ${{ env.DOCKERHUB_USERNAME }}/${{ env.DOCKERHUB_IMAGE_NAME }}
         tags: |
           type=ref,event=branch
           type=ref,event=pr
